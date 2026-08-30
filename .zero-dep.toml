@@ -1,0 +1,7 @@
+[project]
+name = "blackbox"
+version = "1.0.0"
+track = "Track C — Web & Network"
+zero_dependencies = true
+requires_count = 0
+go_version = "1.27"
