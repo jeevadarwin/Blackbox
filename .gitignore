@@ -1,0 +1,21 @@
+# Compiled binaries
+*.exe
+*.out
+*.test
+
+# Build artifacts
+/dist/
+/build/
+
+# OS generated
+.DS_Store
+Thumbs.db
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+
+# Test output / coverage
+*.prof
+coverage.out
