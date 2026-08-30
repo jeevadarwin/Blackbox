@@ -355,12 +355,30 @@ make vet
 
 ---
 
-## Contributors
+## 👥 Contributors
 
-| Name | Role | Profile |
-|---|---|---|
-| [jeevadarwin](https://github.com/jeevadarwin) | Original Author | [github.com/jeevadarwin](https://github.com/jeevadarwin) |
-| [Jassir JA](https://github.com/JassirJA) | Contributor (BlackBox_v2) | [github.com/JassirJA](https://github.com/JassirJA) |
+Thanks to everyone who has contributed to BlackBox!
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/jeevadarwin">
+        <img src="https://github.com/jeevadarwin.png" width="80px" alt="jeevadarwin"/><br/>
+        <sub><b>jeevadarwin</b></sub>
+      </a><br/>
+      🏗️ Original Author
+    </td>
+    <td align="center">
+      <a href="https://github.com/JassirJA">
+        <img src="https://github.com/JassirJA.png" width="80px" alt="Jassir JA"/><br/>
+        <sub><b>Jassir JA</b></sub>
+      </a><br/>
+      ⚡ Contributor — BlackBox_v2
+    </td>
+  </tr>
+</table>
+
+> See [CONTRIBUTORS.md](./CONTRIBUTORS.md) for the full contribution history.
 
 ---
 
