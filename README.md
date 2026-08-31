@@ -11,6 +11,23 @@ When a web request is slow or fails, standard tools often provide coarse, blurre
 
 ---
 
+## ⚡ Quick Start (Pre-built Binary)
+
+A ready-to-run Windows executable (`blackbox.exe`) is included directly with the project:
+
+```powershell
+# Inspect any web endpoint
+.\blackbox.exe inspect https://example.com
+
+# Save detailed JSON diagnostics
+.\blackbox.exe inspect https://example.com --save report.json
+
+# Compare latency before and after optimizations
+.\blackbox.exe compare before.json after.json
+```
+
+---
+
 ## Architectural & Design Notes
 
 ### 1. ALPN & HTTP/1.1 Wire Ownership
