@@ -1,83 +1,46 @@
-# BlackBox v2 — Zero-Dependency Web & Network Diagnostics
+<div align="center">
+  <img width="100%" src="https://capsule-render.vercel.app/api?type=waving&color=0:0d1117,50:1f2937,100:374151&height=160&section=header&text=BlackBox%20v2&fontSize=48&fontColor=e5e7eb&fontAlignY=38&desc=Zero-Dependency%20Web%20%26%20Network%20Diagnostics&descAlignY=62&descSize=16" alt="BlackBox v2 banner" />
+</div>
 
-> **Track C — Web & Network** · `v2.0` · [BlackBox_v2 Branch](https://github.com/jeevadarwin/Blackbox/tree/BlackBox_v2)
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.27-111827?style=flat-square&logo=go&logoColor=white" alt="Go 1.27" />
+  <img src="https://img.shields.io/badge/Dependencies-Zero-374151?style=flat-square" alt="Zero dependencies" />
+  <img src="https://img.shields.io/badge/Track_C-v2.0_(BlackBox__v2)-374151?style=flat-square" alt="BlackBox v2" />
+  <img src="https://img.shields.io/badge/License-MIT-1f2937?style=flat-square" alt="MIT License" />
+</p>
 
-**The Pitch**: A CLI that explains where time and failures occur during a web connection — now with an interactive shell console, HTTP/2 auto-negotiation, and rich TLS forensics output.
-
----
-
-## 🆕 What's New in v2 (BlackBox_v2)
-
-> These highlights summarize the key changes made during the `BlackBox_v2` release.
-
-### ✨ Interactive REPL Shell Environment
-- Launching `./blackbox` with **no arguments** now enters a full interactive shell instead of requiring direct CLI invocations.
-- The shell features an ASCII-art banner, a persistent `blackbox >` prompt, and command history within the session.
-- Supported shell commands: `inspect`, `compare`, `clear`, `help`, `exit` / `quit`.
-- Command tokens are parsed with full **quoted-string support** (both `"` and `'`), enabling URLs with query parameters to be entered naturally.
-
-### ✨ HTTP/2 Auto-Negotiation (`--proto auto`)
-- Added `--proto` flag with modes: `auto` (default), `h2`, `http1.1`, `h3`.
-- In `auto` mode, BlackBox first attempts HTTP/2 via ALPN for HTTPS targets. If the server negotiates `h2`, the result is returned immediately; otherwise it falls back to the existing HTTP/1.1 wire-level pipeline.
-- This is implemented via `InspectTargetWithProto()`, a new entry-point that wraps the existing `InspectTarget()` for backward compatibility.
-
-### ✨ TLS Forensics Output Panel
-- Terminal output now includes a **TLS FORENSICS** panel when TLS is used, showing:
-  - TLS Version (e.g. `TLS 1.3`)
-  - Cipher Suite
-  - Certificate Subject (CN)
-  - Certificate Issuer
-  - Certificate Chain Length
-  - SAN Count
-  - SHA-256 Certificate Fingerprint
-
-### ✨ Inline Timing Bar Charts
-- The `TIMING BREAKDOWN` terminal panel now renders proportional `█` bar segments for each phase (DNS, TCP, TLS, TTFB, Download) relative to total time, giving an immediate visual comparison of where latency is concentrated.
-
-### ✨ Connection Retry on Reuse Failure
-- When a reused (keep-alive) socket fails at write or response-parse time, BlackBox now **automatically retries** the hop with a fresh connection, rather than failing the entire inspection.
-
-### ✨ Direct CLI Execution Disabled (Shell-Only Mode)
-- Running `./blackbox inspect ...` directly is now intentionally disabled.
-- Users are prompted to launch `./blackbox` (no args) and use the interactive shell, enforcing a consistent UX.
-
-### ✨ Cross-Platform `clear` Command
-- `clear` / `cls` inside the shell dispatches `cmd /c cls` on Windows and ANSI escape codes (`\033[2J\033[H\033[3J`) on Linux/macOS, ensuring a clean cross-platform experience.
+> A CLI that explains where time and failures occur during a web connection — now with an interactive shell console, HTTP/2 auto-negotiation, and rich TLS forensics output.
 
 ---
 
-## Why Do I Need This?
-When a web request is slow or fails, standard tools often provide coarse, blurred metrics. `curl -w` requires complex formatting strings and relies on libcurl's connection caches; standard HTTP clients (like Go's `net/http`) bundle DNS lookups, TCP handshakes, TLS negotiation, and connection pooling into high-level round-trips that obscure where latency is actually spent.
+## What's New in v2 (`BlackBox_v2`)
 
-**BlackBox** provides transparent, accurate connection inspection. By bypassing high-level client abstractions and implementing raw socket lifecycle hooks, BlackBox dissects every phase of a connection (`T0`–`T8`), pinpoints connection-setup bottlenecks, diagnoses security header and TLS certificate posture independently from connection health, follows multi-hop redirect chains with same-origin connection reuse, and performs before/after regression diffing — all with **zero third-party runtime dependencies**.
+- **Interactive REPL Shell Environment** — Launching `./blackbox` with no arguments opens a persistent `blackbox >` console with an ASCII banner, session command history, quoted-string parsing (`"` and `'`) for URLs with query parameters, and commands: `inspect`, `compare`, `clear`, `help`, `exit` / `quit`.
+- **HTTP/2 Auto-Negotiation (`--proto auto`)** — Supports `auto` (default), `h2`, `http1.1`, and `h3`. In `auto` mode, HTTPS targets attempt HTTP/2 via ALPN first and fall back to the HTTP/1.1 wire-level pipeline otherwise (`InspectTargetWithProto()` wraps `InspectTarget()` for backward compatibility).
+- **TLS Forensics Output Panel** — Reports TLS version, cipher suite, certificate subject (CN), issuer, chain length, SAN count, and SHA-256 fingerprint.
+- **Inline Timing Bar Charts** — `TIMING BREAKDOWN` renders proportional `█` segments for DNS, TCP, TLS, TTFB, and Download relative to total duration.
+- **Connection Retry on Reuse Failure** — Automatically retries a hop on a fresh socket if a reused keep-alive connection fails during write or response parse.
+- **Shell-Only Mode** — Direct CLI invocation (`./blackbox inspect ...`) is intentionally disabled; launch `./blackbox` with no arguments to enter the interactive shell.
+- **Cross-Platform `clear` Command** — `clear` / `cls` dispatches `cmd /c cls` on Windows and ANSI escape codes (`\033[2J\033[H\033[3J`) on Linux/macOS.
 
----
+## Why BlackBox?
+
+Standard tools blur connection diagnostics: `curl -w` relies on complex format strings and libcurl connection caches, while Go's high-level `net/http` bundles DNS, TCP, TLS, and pooling into a single round-trip.
+
+BlackBox bypasses high-level client abstractions using raw socket lifecycle hooks to dissect every phase (`T0`–`T8`), pinpoint connection-setup bottlenecks, separate security posture findings from transport health, follow multi-hop redirects with same-origin socket reuse, and diff before/after JSON snapshots — with **zero third-party runtime dependencies**.
 
 ## Architectural & Design Notes
 
-### 1. ALPN & HTTP/1.1 Wire Ownership
-> **Design Choice**: BlackBox deliberately negotiates HTTP/1.1 via ALPN so its own wire-level parser owns the full request/response format. HTTP/2 support is now available as an optional `auto`/`h2` mode via `--proto`, using Go's standard-library `net/http` for H2 framing, without altering the core HTTP/1.1 architecture.
-
-### 2. Low-Level Networking Primitives vs. `net/http/httptrace`
-> **Design Choice**: BlackBox uses low-level standard-library networking primitives (`net.Dialer`, `tls.Client`) so it can directly observe and analyze each stage of the connection at the wire level. `net/http` and `net/http/httptrace` were evaluated and would have provided equivalent timing hooks with less implementation effort; we chose not to use them because owning the full HTTP/1.1 wire format ourselves is the project's deliberate craft goal.
-
-### 3. Certificate Trust & Security Decoupling
-> **Design Choice**: TLS handshakes always complete regardless of certificate trust status (`InsecureSkipVerify` is set deliberately); trust, expiry, and hostname match are then checked independently against the real certificate chain and reported as security findings rather than connection failures. This is why an expired or untrusted certificate produces exit code 3 (inspection completed, HIGH finding), not exit code 1 (inspection could not complete).
-
-### 4. Timeout & Resource Limits
-- **Unified Timeout Budget**: The default `--timeout 5s` context budget bounds the entire operation end-to-end (DNS lookup, TCP connect, TLS handshake, HTTP request write, response reading, and all redirect hops combined). The deadline never resets per hop.
-- **Header Buffer Cap**: Responses enforce a strict **64 KiB** header limit to protect against slowloris and header flood attacks without hanging or causing OOM crashes.
-- **Body Buffer & Draining**: Responses buffer up to **10 MiB** in memory. For payloads exceeding 10 MiB, BlackBox continues draining and counting wire bytes until EOF, marks `body_truncated: true`, and logs the full wire transfer duration.
-
-### 5. Zero Third-Party Runtime Dependencies
-- BlackBox has **zero third-party runtime dependencies** (`go.mod` has 0 `require` directives; `go list -m all` outputs only `blackbox`).
-- Built exclusively using the Go standard library (`go 1.27`). *(Note: standard Go toolchain installation required to compile).*
-
----
+1. **ALPN & HTTP/1.1 Wire Ownership** — BlackBox pins `http/1.1` via ALPN for its custom wire-level parser. Optional `auto`/`h2` modes via `--proto` use Go's stdlib `net/http` for HTTP/2 framing without altering the HTTP/1.1 pipeline.
+2. **Low-Level Primitives vs. `net/http/httptrace`** — Built on `net.Dialer` and `tls.Client` rather than `httptrace` so the parser directly owns the full HTTP/1.1 wire format.
+3. **Certificate Trust & Security Decoupling** — TLS handshakes intentionally complete with `InsecureSkipVerify` set; trust, expiry, and hostname SAN match are evaluated independently and reported as security findings (exit code `3` rather than connection failure `1`).
+4. **Timeout & Resource Limits** —
+   - **Unified Timeout Budget:** Default `--timeout 5s` bounds the entire end-to-end operation across DNS, TCP, TLS, HTTP write/read, and all redirect hops (the deadline never resets per hop).
+   - **Header Buffer Cap:** Enforces a strict `64 KiB` header limit against slowloris and header-flood payloads.
+   - **Body Buffer & Draining:** Buffers up to `10 MiB` in memory; larger payloads continue draining wire bytes until EOF, set `body_truncated: true`, and record full transfer duration.
+5. **Zero Third-Party Runtime Dependencies** — `go.mod` contains `0` `require` directives (`go list -m all` outputs only `blackbox`), built strictly with the **Go 1.27** standard library.
 
 ## Architectural Timing Model (`T0`–`T8`)
-
-BlackBox captures non-overlapping timestamps throughout the connection lifecycle:
 
 ```text
 T0 (DNS Start)
@@ -100,33 +63,35 @@ T8 (Response Fully Read - Total: T8 - T0)
  │   [ Post-T8: Certificate Chain, Expiry, Hostname SAN, & Security Analysis ]
 ```
 
-### Setup Bottleneck Diagnosis
-BlackBox analyzes the connection setup duration (`DNS + TCP + TLS`) and identifies the dominant phase:
-$$\text{Bottleneck \%} = \frac{\max(\text{DNS}, \text{TCP}, \text{TLS})}{\text{DNS} + \text{TCP} + \text{TLS}} \times 100$$
+Setup bottleneck percentage is calculated across connection setup phases (`DNS + TCP + TLS`):
 
----
+$$\text{Bottleneck (\%)} = \frac{\max(\text{DNS},\ \text{TCP},\ \text{TLS})}{\text{DNS} + \text{TCP} + \text{TLS}} \times 100$$
 
 ## Exit Code Contract & Precedence
 
-BlackBox returns strict, deterministic OS process exit codes:
-
 | Exit Code | Classification | Meaning | Examples |
-|---|---|---|---|
-| **`0`** | **Clean Success** | Inspection succeeded, response parsed, zero `HIGH` security findings. | Clean HTTP/HTTPS endpoints with valid certificates. |
-| **`1`** | **Connection / Protocol Failure** | Pipeline could not complete. | DNS NXDOMAIN, connection refused, I/O timeout, raw TLS protocol error, >5 redirect hops. |
-| **`2`** | **Malformed Input** | Invalid command usage or URL syntax. | Unsupported scheme (`ftp://`), missing arguments, invalid flag syntax. |
-| **`3`** | **Completed with HIGH Security Finding** | Inspection succeeded, but leaf certificate has a critical security flaw. | Expired certificate, untrusted CA root, hostname SAN mismatch. |
+| :---: | :--- | :--- | :--- |
+| `0` | Clean Success | Inspection succeeded, response parsed, zero `HIGH` findings | Clean HTTP/HTTPS endpoints with valid certs |
+| `1` | Connection / Protocol Failure | Pipeline could not complete | DNS NXDOMAIN, connection refused, I/O timeout, raw TLS error, `>5` redirect hops |
+| `2` | Malformed Input | Invalid command usage or URL syntax | Unsupported scheme (`ftp://`), missing args, invalid flag syntax |
+| `3` | Completed with `HIGH` Security Finding | Inspection succeeded, leaf certificate has a critical flaw | Expired cert, untrusted CA root, hostname SAN mismatch |
 
-### Multi-Target Exit Code Aggregation Precedence
-When inspecting multiple URLs concurrently, the process exit code is aggregated by severity:
-$$\mathbf{1} \text{ (Connection Failure)} > \mathbf{3} \text{ (HIGH Finding)} > \mathbf{2} \text{ (Malformed Input)} > \mathbf{0} \text{ (Clean)}$$
+**Multi-Target Aggregation Precedence:** `1` (Connection Failure) > `3` (`HIGH` Finding) > `2` (Malformed Input) > `0` (Clean)
 
----
+## Build & Run
 
-## Real CLI Usage & Live Output Examples
+```bash
+git clone [https://github.com/jeevadarwin/Blackbox.git](https://github.com/jeevadarwin/Blackbox.git)
+cd Blackbox
+go build -o blackbox .
+./blackbox
+```
+
+## Real Usage & Output Examples
 
 ### 0. Launch Interactive Shell
-```bash
+
+```text
 $ ./blackbox
   ____   _        _      ____  _  __  ____    ___   __  __
  | __ ) | |      / \    / ___|| |/ / | __ )  / _ \  \ \/ /
@@ -141,7 +106,8 @@ blackbox >
 ```
 
 ### 1. Inspect Single Target (Terminal Output)
-```bash
+
+```text
 blackbox > inspect https://localhost:8443/ok --ca-cert ./internal/testserver/ca.pem
 ================================================================================
 TARGET: https://localhost:8443/ok
@@ -183,28 +149,17 @@ SECURITY POSTURE FINDINGS:
 ```
 
 ### 2. Inspect Single Target (JSON Output)
-```bash
-blackbox > inspect http://127.0.0.1:8080/redir-chain?limit=3 --json
+
+```json
+blackbox > inspect [http://127.0.0.1:8080/redir-chain?limit=3](http://127.0.0.1:8080/redir-chain?limit=3) --json
 {
-  "target": "http://127.0.0.1:8080/redir-chain?limit=3",
+  "target": "[http://127.0.0.1:8080/redir-chain?limit=3](http://127.0.0.1:8080/redir-chain?limit=3)",
   "status": 200,
   "redirects": [
-    {
-      "url": "http://127.0.0.1:8080/redir-chain?limit=3",
-      "status": 302
-    },
-    {
-      "url": "http://127.0.0.1:8080/redir-chain?hop=1&limit=3",
-      "status": 302
-    },
-    {
-      "url": "http://127.0.0.1:8080/redir-chain?hop=2&limit=3",
-      "status": 302
-    },
-    {
-      "url": "http://127.0.0.1:8080/redir-chain?hop=3&limit=3",
-      "status": 302
-    }
+    { "url": "[http://127.0.0.1:8080/redir-chain?limit=3](http://127.0.0.1:8080/redir-chain?limit=3)", "status": 302 },
+    { "url": "[http://127.0.0.1:8080/redir-chain?hop=1&limit=3](http://127.0.0.1:8080/redir-chain?hop=1&limit=3)", "status": 302 },
+    { "url": "[http://127.0.0.1:8080/redir-chain?hop=2&limit=3](http://127.0.0.1:8080/redir-chain?hop=2&limit=3)", "status": 302 },
+    { "url": "[http://127.0.0.1:8080/redir-chain?hop=3&limit=3](http://127.0.0.1:8080/redir-chain?hop=3&limit=3)", "status": 302 }
   ],
   "timings_ms": {
     "dns": 0,
@@ -227,24 +182,9 @@ blackbox > inspect http://127.0.0.1:8080/redir-chain?limit=3 --json
     "cert_expires": null,
     "cert_trust_source": "none",
     "findings": [
-      {
-        "name": "CSP",
-        "severity": "MED",
-        "detail": "Content-Security-Policy header is present",
-        "pass": true
-      },
-      {
-        "name": "Cookies",
-        "severity": "MED",
-        "detail": "No Set-Cookie headers in response",
-        "pass": true
-      },
-      {
-        "name": "Server Header",
-        "severity": "LOW",
-        "detail": "No server fingerprint headers exposed",
-        "pass": true
-      }
+      { "name": "CSP", "severity": "MED", "detail": "Content-Security-Policy header is present", "pass": true },
+      { "name": "Cookies", "severity": "MED", "detail": "No Set-Cookie headers in response", "pass": true },
+      { "name": "Server Header", "severity": "LOW", "detail": "No server fingerprint headers exposed", "pass": true }
     ]
   },
   "body_truncated": false,
@@ -253,14 +193,15 @@ blackbox > inspect http://127.0.0.1:8080/redir-chain?limit=3 --json
 ```
 
 ### 3. Save & Compare Performance (`compare`)
-```bash
+
+```text
 # Save baseline
-blackbox > inspect "http://127.0.0.1:8080/slow?delay=400ms" --save before.json --json
+blackbox > inspect "[http://127.0.0.1:8080/slow?delay=400ms](http://127.0.0.1:8080/slow?delay=400ms)" --save before.json --json
 
 # Save optimized run
-blackbox > inspect "http://127.0.0.1:8080/slow?delay=100ms" --save after.json --json
+blackbox > inspect "[http://127.0.0.1:8080/slow?delay=100ms](http://127.0.0.1:8080/slow?delay=100ms)" --save after.json --json
 
-# Run comparison
+# Compare runs
 blackbox > compare before.json after.json
 BLACKBOX COMPARE
                     BEFORE     AFTER      Delta
@@ -276,28 +217,27 @@ Biggest improvement: TTFB (down 75.0%)
 ```
 
 ### 4. HTTP/2 Inspection (`--proto h2`)
-```bash
-blackbox > inspect https://example.com --proto h2
+
+```text
+blackbox > inspect [https://example.com](https://example.com) --proto h2
 ================================================================================
-TARGET: https://example.com
+TARGET: [https://example.com](https://example.com)
 ================================================================================
 STATUS: 200
 ALPN PROTO:  h2
 ...
 ```
 
----
-
 ## Demo Test Server Endpoints
 
-BlackBox includes an internal multi-listener test server (`testserver`) for exercising network edge cases:
+BlackBox includes an internal multi-listener test server (`testserver`):
 
 ```bash
 ./testserver -port 8080 -https-port 8443 -untrusted-port 8444 -expired-port 8445 -ca-path ./internal/testserver/ca.pem
 ```
 
 | Endpoint | Listener | Purpose |
-|---|---|---|
+| :--- | :--- | :--- |
 | `/ok` | `http://localhost:8080` | Clean HTTP/1.1 endpoint |
 | `/ok` | `https://localhost:8443` | Clean HTTPS endpoint signed by local CA (`ca.pem`) |
 | `/ok` | `https://localhost:8444` | Untrusted HTTPS endpoint signed by throwaway CA |
@@ -308,80 +248,40 @@ BlackBox includes an internal multi-listener test server (`testserver`) for exer
 | `/redir-proto` | HTTP / HTTPS | Protocol-relative `Location: //localhost:8080/ok` redirect |
 | `/large-response` | HTTP / HTTPS | 11 MiB stream verifying in-memory cap & full byte drain |
 | `/chunked` | HTTP / HTTPS | Chunked transfer encoding with extensions & trailers |
-| `/cookie` | HTTP / HTTPS | Set-Cookie headers with varying security flags |
-| `/missing-security-headers` | HTTP / HTTPS | 200 OK without HSTS or CSP headers |
-
----
+| `/cookie` | HTTP / HTTPS | `Set-Cookie` headers with varying security flags |
+| `/missing-security-headers` | HTTP / HTTPS | `200 OK` without HSTS or CSP headers |
 
 ## Known Limitations (v2.0 Scope)
 
-Per the Phase 6 Feature Freeze contract, the following protocol variants are explicitly documented as out of scope for v2.0:
-1. **Payload Compression**: BlackBox v2.0 does not decompress `gzip`, `brotli`, or `deflate` payload encodings; requests advertise `Accept: */*` and body size measurements reflect the raw wire transfer bytes.
-2. **Legacy TLS Versions**: BlackBox v2.0 negotiates TLS 1.2 and TLS 1.3 using standard Go cryptography defaults; obsolete SSLv3, TLS 1.0, and TLS 1.1 handshakes are rejected at the protocol level (exit code 1).
-3. **HTTP/3**: QUIC/HTTP/3 mode (`--proto h3`) is reserved for a future release; the flag is accepted but falls back to `auto` behavior.
+Per the Phase 6 Feature Freeze contract:
 
----
+- **Payload Compression** — Does not decompress `gzip`, `brotli`, or `deflate`; requests send `Accept: */*` and body sizes reflect raw wire transfer bytes.
+- **Legacy TLS Versions** — Negotiates TLS 1.2 and TLS 1.3 via Go defaults; obsolete SSLv3, TLS 1.0, and TLS 1.1 handshakes are rejected (exit code `1`).
+- **HTTP/3** — `--proto h3` is reserved for a future release and currently falls back to `auto`.
 
-## Verification, Scenarios & Testing
+## Verification & Testing
 
-### Scenario Counts
-- **Phase-6-Specific Scenarios Exercised:** **7**
-  1. `Connection: close` redirect header handling (preventing improper connection reuse).
-  2. Same-origin keep-alive socket reuse vs close-delimited redirects.
-  3. Large-response full socket stream draining (11,534,336 bytes drained with 10 MiB buffer cap).
-  4. Concurrent race detector verification across all 8 internal packages under CGO + GCC runtime.
-  5. Static analysis audit with `go vet ./...`.
-  6. Zero-dependency audit (`go.mod` 0 requires, `go list -m all` -> `blackbox`).
-  7. `.zero-dep.toml` metadata validation.
-- **Cumulative Project Scenarios Verified:** **47**
-  - **34** Automated unit test scenarios across all packages.
-  - **13** Live CLI testserver integration scenarios (covering clean HTTP/HTTPS, expired certs, untrusted certs, protocol TLS errors, connection refused, malformed input, concurrency ordering, same-origin redirect reuse, redirect hop limits, 11 MiB stream draining, `--save`, and `compare`).
-
-### Running the Test Suite
+- **7 Phase-6-Specific Scenarios:** `Connection: close` redirect handling, same-origin keep-alive vs. close-delimited redirects, `11,534,336`-byte full stream draining under a `10 MiB` cap, race detector checks across 8 internal packages (CGO + GCC), `go vet ./...`, zero-dependency audit (`go.mod` `0` requires, `go list -m all` → `blackbox`), and `.zero-dep.toml` validation.
+- **47 Cumulative Scenarios Verified:** `34` automated unit test scenarios across all packages + `13` live CLI `testserver` integration scenarios.
 
 ```bash
-# Run unit test suite
-make test
-# Or: go test -v ./...
+# Unit tests
+make test            # or: go test -v ./...
 
-# Run race detector (requires CGO / GCC)
-make test-race
-# Or: go test -race -v ./...
+# Race detector (requires CGO / GCC)
+make test-race       # or: go test -race -v ./...
 
-# Run static analysis
-make vet
-# Or: go vet ./...
+# Static analysis
+make vet             # or: go vet ./...
 ```
 
----
+## Contributors
 
-## 👥 Contributors
+- **Jassir JA** — Original Author
+- **jeevadarwin** ([@jeevadarwin](https://github.com/jeevadarwin)) — Contributor (`BlackBox_v2`)
 
-Thanks to everyone who has contributed to BlackBox!
-
-<table>
-  <tr>
-    <td align="center">
-      <a href="https://github.com/jeevadarwin">
-        <img src="https://github.com/jeevadarwin.png" width="80px" alt="jeevadarwin"/><br/>
-        <sub><b>jeevadarwin</b></sub>
-      </a><br/>
-      🏗️ Original Author
-    </td>
-    <td align="center">
-      <a href="https://github.com/JassirJA">
-        <img src="https://github.com/JassirJA.png" width="80px" alt="Jassir JA"/><br/>
-        <sub><b>Jassir JA</b></sub>
-      </a><br/>
-      ⚡ Contributor — BlackBox_v2
-    </td>
-  </tr>
-</table>
-
-> See [CONTRIBUTORS.md](./CONTRIBUTORS.md) for the full contribution history.
-
----
+See `CONTRIBUTORS.md` for full contribution history.
 
 ## License
 
-MIT License — see [LICENSE](./LICENSE) for details.
+MIT License — see `LICENSE` for details.
