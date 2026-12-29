@@ -88,10 +88,7 @@ func ParseResponse(r io.Reader) (*model.HTTPResult, error) {
 	}
 
 	// Rule B: Check Transfer-Encoding vs Content-Length
-	teValues := headers["Transfer-Encoding"]
-	if len(teValues) == 0 {
-		teValues = headers["transfer-encoding"]
-	}
+	teValues := GetHeaderCaseInsensitive(headers, "Transfer-Encoding")
 	isChunked := false
 	for _, val := range teValues {
 		if strings.Contains(strings.ToLower(val), "chunked") {
@@ -114,10 +111,7 @@ func ParseResponse(r io.Reader) (*model.HTTPResult, error) {
 	}
 
 	// Rule D: Content-Length specified
-	clValues := headers["Content-Length"]
-	if len(clValues) == 0 {
-		clValues = headers["content-length"]
-	}
+	clValues := GetHeaderCaseInsensitive(headers, "Content-Length")
 	if len(clValues) > 0 {
 		contentLength, err := strconv.ParseInt(strings.TrimSpace(clValues[0]), 10, 64)
 		if err == nil && contentLength >= 0 {

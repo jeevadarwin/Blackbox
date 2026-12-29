@@ -2,10 +2,13 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildGetRequestIPv6AndHeaders(t *testing.T) {
@@ -203,4 +206,87 @@ func (z *zeroReader) Read(p []byte) (n int, err error) {
 		p[i] = 'A'
 	}
 	return len(p), nil
+}
+
+func TestMixedCaseHeaders(t *testing.T) {
+	raw := "HTTP/1.1 302 Found\r\n" +
+		"LOCATION: https://example.com/next\r\n" +
+		"CONTENT-LENGTH: 5\r\n" +
+		"cOnNeCtIoN: close\r\n" +
+		"sEt-CoOkIe: sid=xyz; Secure; HttpOnly; SameSite=Lax\r\n" +
+		"\r\nHello"
+
+	res, err := ParseResponse(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.BodyBytes != 5 {
+		t.Fatalf("expected 5 body bytes from CONTENT-LENGTH, got %d", res.BodyBytes)
+	}
+
+	loc := GetHeaderCaseInsensitive(res.Headers, "location")
+	if len(loc) != 1 || loc[0] != "https://example.com/next" {
+		t.Fatalf("expected Location header, got %v", loc)
+	}
+
+	conn := GetHeaderCaseInsensitive(res.Headers, "CONNECTION")
+	if len(conn) != 1 || conn[0] != "close" {
+		t.Fatalf("expected Connection header, got %v", conn)
+	}
+
+	cookies := ParseCookies(res.Headers)
+	if len(cookies) != 1 || cookies[0].Name != "sid" || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != "Lax" {
+		t.Fatalf("expected parsed cookie from mixed-case header, got %+v", cookies)
+	}
+
+	chunkedRaw := "HTTP/1.1 200 OK\r\ntRaNsFeR-eNcOdInG: CHUNKED\r\n\r\n2\r\nok\r\n0\r\n\r\n"
+	chunkedRes, err := ParseResponse(strings.NewReader(chunkedRaw))
+	if err != nil {
+		t.Fatalf("unexpected error parsing mixed-case chunked response: %v", err)
+	}
+	if chunkedRes.BodyBytes != 2 {
+		t.Fatalf("expected 2 chunked bytes, got %d", chunkedRes.BodyBytes)
+	}
+}
+
+func TestCheckAltSvc(t *testing.T) {
+	supported, val := CheckAltSvc(map[string][]string{
+		"alt-svc": {`h3=":443"; ma=86400`},
+	})
+	if !supported || !strings.Contains(val, "h3") {
+		t.Fatalf("expected h3 Alt-Svc to be detected, got supported=%v val=%q", supported, val)
+	}
+
+	supportedNone, _ := CheckAltSvc(map[string][]string{
+		"Alt-Svc": {`h2=":443"; ma=3600`},
+	})
+	if supportedNone {
+		t.Fatal("expected h2-only Alt-Svc not to report h3 support")
+	}
+}
+
+func TestProbeQUICTimeoutAndError(t *testing.T) {
+	// Bind an unused local UDP port that never responds
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to bind local UDP socket: %v", err)
+	}
+	defer pc.Close()
+
+	_, port, err := net.SplitHostPort(pc.LocalAddr().String())
+	if err != nil {
+		t.Fatalf("failed splitting UDP addr: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	_, _, probeErr := ProbeQUIC(ctx, "127.0.0.1", port)
+	if probeErr == nil {
+		t.Fatal("expected ProbeQUIC to return timeout error when no UDP response is sent")
+	}
+
+	if pkt := buildQUICInitialPacket(); len(pkt) < 1200 {
+		t.Fatalf("expected QUIC Initial packet >= 1200 bytes per RFC 9000 §14.1, got %d", len(pkt))
+	}
 }

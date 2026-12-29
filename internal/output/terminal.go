@@ -28,10 +28,26 @@ func PrintBanner(w io.Writer) {
 	fmt.Fprintln(w, strings.TrimPrefix(ASCIIArtBanner, "\n"))
 }
 
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
 // ClearScreen clears the terminal screen without printing the banner.
+// When output is not a terminal (e.g., redirected pipe or buffer), it is a no-op.
 func ClearScreen(w io.Writer) {
 	if w == nil {
 		w = os.Stdout
+	}
+	if !isTerminal(w) {
+		return
 	}
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command("cmd", "/c", "cls")
@@ -76,6 +92,9 @@ func RenderTerminal(w io.Writer, res *model.InspectResult) {
 	}
 
 	fmt.Fprintf(w, "STATUS: %d\n", res.Status)
+	if res.SchemeDowngrade {
+		fmt.Fprintf(w, "WARNING:     HTTPS-to-HTTP scheme downgrade detected across redirect chain\n")
+	}
 	if res.DNS != nil && len(res.DNS.ResolvedIPs) > 0 {
 		fmt.Fprintf(w, "RESOLVED IP: %s\n", res.DNS.ResolvedIPs[0])
 	}
@@ -152,6 +171,23 @@ func RenderTerminal(w io.Writer, res *model.InspectResult) {
 				statusIcon = "[FAIL]"
 			}
 			fmt.Fprintf(w, "  %-6s [%-4s] %-23s : %s\n", statusIcon, f.Severity, f.Name, f.Detail)
+		}
+	}
+
+	if res.HTTP3 != nil {
+		fmt.Fprintf(w, "\nHTTP/3 & QUIC CAPABILITY PROBE:\n")
+		fmt.Fprintf(w, "  %-22s : %t\n", "Alt-Svc H3 Advertised", res.HTTP3.H3Supported)
+		if res.HTTP3.AltSvcHeader != "" {
+			fmt.Fprintf(w, "  %-22s : %s\n", "Alt-Svc Header", res.HTTP3.AltSvcHeader)
+		}
+		if res.HTTP3.UDPAddr != "" {
+			fmt.Fprintf(w, "  %-22s : %s\n", "UDP Target", res.HTTP3.UDPAddr)
+		}
+		fmt.Fprintf(w, "  %-22s : %t\n", "QUIC UDP Reachable", res.HTTP3.QUICReachable)
+		fmt.Fprintf(w, "  %-22s : %d ms\n", "UDP Dial Latency", res.HTTP3.UDPDialMS)
+		fmt.Fprintf(w, "  %-22s : %d ms\n", "QUIC Probe RTT", res.HTTP3.ProbeMS)
+		if res.HTTP3.ProbeError != "" {
+			fmt.Fprintf(w, "  %-22s : %s\n", "Probe Detail", res.HTTP3.ProbeError)
 		}
 	}
 

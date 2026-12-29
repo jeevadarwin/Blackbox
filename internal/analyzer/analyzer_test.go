@@ -23,10 +23,12 @@ func TestAnalyzeSecurity(t *testing.T) {
 	}
 	tlsRes := &model.TLSResult{
 		NegotiatedProtocol: "http/1.1",
+		TLSVersion:         "TLS 1.3",
+		CipherSuite:        "TLS_AES_128_GCM_SHA256",
 		CertChainTrusted:   true,
 		CertHostnameMatch:  true,
 		CertExpired:        false,
-		CertExpires:        time.Now().Add(24 * time.Hour),
+		CertExpires:        time.Now().Add(90 * 24 * time.Hour),
 		TrustSource:        "ca-cert",
 	}
 
@@ -36,8 +38,8 @@ func TestAnalyzeSecurity(t *testing.T) {
 		t.Fatalf("expected all checks to pass, got report: %+v", report)
 	}
 
-	if len(findings) != 10 {
-		t.Fatalf("expected 10 findings, got %d", len(findings))
+	if len(findings) != 12 {
+		t.Fatalf("expected 12 findings, got %d", len(findings))
 	}
 
 	for _, f := range findings {
@@ -79,5 +81,62 @@ func TestDiagnoseBottleneck(t *testing.T) {
 	}
 	if diag2.Percent != 45 {
 		t.Fatalf("expected bottleneck percent 45 (70/154), got %d", diag2.Percent)
+	}
+}
+
+func TestDeepTLSAndDowngradeFindings(t *testing.T) {
+	tgt, _ := target.Parse("https://example.com/ok")
+	httpRes := &model.HTTPResult{StatusCode: 200, Headers: map[string][]string{}}
+
+	findByName := func(findings []model.SecurityFinding, name string) (model.SecurityFinding, bool) {
+		for _, f := range findings {
+			if f.Name == name {
+				return f, true
+			}
+		}
+		return model.SecurityFinding{}, false
+	}
+
+	// 1. Deprecated TLS 1.0 + weak RC4 cipher + <7d expiry + scheme downgrade
+	tlsWeak := &model.TLSResult{
+		TLSVersion:        "TLS 1.0",
+		CipherSuite:       "TLS_RSA_WITH_RC4_128_SHA",
+		CertChainTrusted:  true,
+		CertHostnameMatch: true,
+		CertExpired:       false,
+		CertExpires:       time.Now().Add(48 * time.Hour),
+		TrustSource:       "system",
+	}
+	_, findings := AnalyzeSecurityWithDowngrade(tgt, httpRes, tlsWeak, true)
+
+	if f, ok := findByName(findings, "TLS Version"); !ok || f.Pass || f.Severity != model.SeverityHigh {
+		t.Fatalf("expected HIGH FAIL for TLS 1.0, got %+v (ok=%v)", f, ok)
+	}
+	if f, ok := findByName(findings, "Cipher Suite"); !ok || f.Pass || f.Severity != model.SeverityHigh {
+		t.Fatalf("expected HIGH FAIL for RC4 cipher, got %+v (ok=%v)", f, ok)
+	}
+	if f, ok := findByName(findings, "Cert Expiry"); !ok || f.Pass || f.Severity != model.SeverityHigh {
+		t.Fatalf("expected HIGH FAIL for <7d cert expiry, got %+v (ok=%v)", f, ok)
+	}
+	if f, ok := findByName(findings, "Scheme Downgrade"); !ok || f.Pass || f.Severity != model.SeverityHigh {
+		t.Fatalf("expected HIGH FAIL for scheme downgrade, got %+v (ok=%v)", f, ok)
+	}
+
+	// 2. Non-AEAD CBC cipher + <30d expiry
+	tlsMed := &model.TLSResult{
+		TLSVersion:        "TLS 1.2",
+		CipherSuite:       "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+		CertChainTrusted:  true,
+		CertHostnameMatch: true,
+		CertExpired:       false,
+		CertExpires:       time.Now().Add(15 * 24 * time.Hour),
+		TrustSource:       "system",
+	}
+	_, findingsMed := AnalyzeSecurityWithDowngrade(tgt, httpRes, tlsMed, false)
+	if f, ok := findByName(findingsMed, "Cipher Suite"); !ok || f.Pass || f.Severity != model.SeverityMed {
+		t.Fatalf("expected MED FAIL for CBC cipher, got %+v (ok=%v)", f, ok)
+	}
+	if f, ok := findByName(findingsMed, "Cert Expiry"); !ok || f.Pass || f.Severity != model.SeverityMed {
+		t.Fatalf("expected MED FAIL for <30d cert expiry, got %+v (ok=%v)", f, ok)
 	}
 }

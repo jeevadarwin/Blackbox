@@ -15,13 +15,13 @@
 
 ## What's New in v2 (`BlackBox_v2`)
 
-- **Interactive REPL Shell Environment** — Launching `./blackbox` with no arguments opens a persistent `blackbox >` console with an ASCII banner, session command history, quoted-string parsing (`"` and `'`) for URLs with query parameters, and commands: `inspect`, `compare`, `clear`, `help`, `exit` / `quit`.
-- **HTTP/2 Auto-Negotiation (`--proto auto`)** — Supports `auto` (default), `h2`, `http1.1`, and `h3`. In `auto` mode, HTTPS targets attempt HTTP/2 via ALPN first and fall back to the HTTP/1.1 wire-level pipeline otherwise (`InspectTargetWithProto()` wraps `InspectTarget()` for backward compatibility).
-- **TLS Forensics Output Panel** — Reports TLS version, cipher suite, certificate subject (CN), issuer, chain length, SAN count, and SHA-256 fingerprint.
+- **Interactive REPL & Direct CLI Execution** — Launching `./blackbox` with no arguments opens a persistent `blackbox >` console with an ASCII banner, quoted-string parsing (`"` and `'`), and commands (`inspect`, `compare`, `clear`, `help`, `exit` / `quit`). Passing subcommands directly (`./blackbox inspect ...`, `./blackbox compare ...`, `./blackbox help`) executes immediately and returns structured exit codes for CI/CD.
+- **HTTP/2 Auto-Negotiation (`--proto auto`) & H3/QUIC Probe (`--proto h3`)** — Supports `auto` (default), `h2`, `http1.1`, and `h3` (HTTP/3 `Alt-Svc` + UDP QUIC capability probe). In `auto` mode, HTTPS targets attempt HTTP/2 via ALPN first and fall back to the HTTP/1.1 wire-level pipeline otherwise (`InspectTargetWithProto()` wraps `InspectTarget()` for backward compatibility).
+- **TLS Forensics & Deep Security Findings** — Reports TLS version, cipher suite, certificate subject (CN), issuer, chain length, SAN count, and SHA-256 fingerprint, plus findings for deprecated TLS 1.0/1.1, weak/CBC cipher suites, `<7d`/`<30d` certificate expiry, and HTTPS-to-HTTP scheme downgrades.
 - **Inline Timing Bar Charts** — `TIMING BREAKDOWN` renders proportional `█` segments for DNS, TCP, TLS, TTFB, and Download relative to total duration.
 - **Connection Retry on Reuse Failure** — Automatically retries a hop on a fresh socket if a reused keep-alive connection fails during write or response parse.
-- **Shell-Only Mode** — Direct CLI invocation (`./blackbox inspect ...`) is intentionally disabled; launch `./blackbox` with no arguments to enter the interactive shell.
-- **Cross-Platform `clear` Command** — `clear` / `cls` dispatches `cmd /c cls` on Windows and ANSI escape codes (`\033[2J\033[H\033[3J`) on Linux/macOS.
+- **CI/CD Policy Assertion Flags** — `inspect` supports `--fail-on-insecure`, `--min-cert-days <N>`, and `--max-ttfb <duration>` (exiting `4` on policy violation).
+- **TTY-Safe `clear` Command** — `clear` / `cls` dispatches `cmd /c cls` on Windows and ANSI escape codes (`\033[2J\033[H\033[3J`) on Linux/macOS only when stdout is a terminal (`os.ModeCharDevice`).
 
 ## Why BlackBox?
 
@@ -74,18 +74,31 @@ $$\text{Bottleneck (\%)} = \frac{\max(\text{DNS},\ \text{TCP},\ \text{TLS})}{\te
 | `0` | Clean Success | Inspection succeeded, response parsed, zero `HIGH` findings | Clean HTTP/HTTPS endpoints with valid certs |
 | `1` | Connection / Protocol Failure | Pipeline could not complete | DNS NXDOMAIN, connection refused, I/O timeout, raw TLS error, `>5` redirect hops |
 | `2` | Malformed Input | Invalid command usage or URL syntax | Unsupported scheme (`ftp://`), missing args, invalid flag syntax |
-| `3` | Completed with `HIGH` Security Finding | Inspection succeeded, leaf certificate has a critical flaw | Expired cert, untrusted CA root, hostname SAN mismatch |
+| `3` | Completed with `HIGH` Security Finding | Inspection succeeded, leaf certificate or protocol posture has a critical flaw | Expired or `<7d` cert, untrusted CA root, hostname SAN mismatch, TLS 1.0/1.1, weak cipher, HTTPS→HTTP downgrade |
+| `4` | CI/CD Policy Assertion Failed | One or more policy thresholds failed | `--fail-on-insecure` triggered, `--min-cert-days <N>` violated, or `--max-ttfb <duration>` exceeded |
 
-**Multi-Target Aggregation Precedence:** `1` (Connection Failure) > `3` (`HIGH` Finding) > `2` (Malformed Input) > `0` (Clean)
+**Multi-Target Aggregation Precedence:** `1` (Connection Failure) > `4` (Policy Assertion Failed) > `3` (`HIGH` Finding) > `2` (Malformed Input) > `0` (Clean)
 
 ## Build & Run
 
 ```bash
-git clone [https://github.com/jeevadarwin/Blackbox.git](https://github.com/jeevadarwin/Blackbox.git)
+git clone https://github.com/jeevadarwin/Blackbox.git
 cd Blackbox
-go build -o blackbox .
-./blackbox
+go build -o blackbox ./cmd/blackbox
+./blackbox                              # interactive REPL
+./blackbox inspect https://example.com  # direct CLI execution
 ```
+
+### `inspect` Flags
+
+- `--timeout <duration>`: Per-target timeout budget (default `5s`)
+- `--proto <mode>`: Protocol mode: `auto`, `h2`, `http1.1`, `h3` (H3/QUIC capability probe) (default `auto`)
+- `--json`: Output machine-readable JSON format
+- `--save <path>`: Save JSON report to file
+- `--ca-cert <path>`: Custom CA certificate PEM path
+- `--fail-on-insecure`: Exit `4` if any `HIGH` severity security finding fails
+- `--min-cert-days <N>`: Exit `4` if certificate expires in fewer than `N` days
+- `--max-ttfb <duration>`: Exit `4` if TTFB exceeds this duration
 
 ## Real Usage & Output Examples
 
@@ -257,7 +270,7 @@ Per the Phase 6 Feature Freeze contract:
 
 - **Payload Compression** — Does not decompress `gzip`, `brotli`, or `deflate`; requests send `Accept: */*` and body sizes reflect raw wire transfer bytes.
 - **Legacy TLS Versions** — Negotiates TLS 1.2 and TLS 1.3 via Go defaults; obsolete SSLv3, TLS 1.0, and TLS 1.1 handshakes are rejected (exit code `1`).
-- **HTTP/3** — `--proto h3` is reserved for a future release and currently falls back to `auto`.
+- **HTTP/3** — `--proto h3` performs an HTTP probe (`Alt-Svc` header inspection) combined with a zero-dependency UDP QUIC v1 Initial packet reachability probe (`ProbeQUIC`), rather than a full HTTP/3 QPACK/stream transport.
 
 ## Verification & Testing
 

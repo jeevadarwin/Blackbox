@@ -12,17 +12,19 @@ import (
 
 // JSONReport models the exact locked JSON schema specified for --json output.
 type JSONReport struct {
-	Target        string               `json:"target"`
-	Status        int                  `json:"status"`
-	Redirects     []model.RedirectHop  `json:"redirects"`
-	TimingsMS     model.TimingsMS      `json:"timings_ms"`
-	Bottleneck    string               `json:"bottleneck"`
-	BottleneckPct int                  `json:"bottleneck_pct"`
-	ALPNProtocol  string               `json:"alpn_protocol"`
-	Security      JSONSecurityReport   `json:"security"`
-	TLSForensics  *JSONTLSForensics    `json:"tls_forensics,omitempty"`
-	BodyTruncated bool                 `json:"body_truncated"`
-	Error         *string              `json:"error"`
+	Target          string               `json:"target"`
+	Status          int                  `json:"status"`
+	Redirects       []model.RedirectHop  `json:"redirects"`
+	SchemeDowngrade bool                 `json:"scheme_downgrade,omitempty"`
+	TimingsMS       model.TimingsMS      `json:"timings_ms"`
+	Bottleneck      string               `json:"bottleneck"`
+	BottleneckPct   int                  `json:"bottleneck_pct"`
+	ALPNProtocol    string               `json:"alpn_protocol"`
+	Security        JSONSecurityReport   `json:"security"`
+	TLSForensics    *JSONTLSForensics    `json:"tls_forensics,omitempty"`
+	HTTP3           *model.HTTP3Result   `json:"http3,omitempty"`
+	BodyTruncated   bool                 `json:"body_truncated"`
+	Error           *string              `json:"error"`
 }
 
 // JSONTLSForensics models optional TLS telemetry in the JSON report.
@@ -112,17 +114,19 @@ func ToJSONReport(res *model.InspectResult) JSONReport {
 	}
 
 	return JSONReport{
-		Target:        res.Target,
-		Status:        res.Status,
-		Redirects:     redirects,
-		TimingsMS:     res.TimingsMS,
-		Bottleneck:    bottleneck,
-		BottleneckPct: res.BottleneckPct,
-		ALPNProtocol:  res.ALPNProtocol,
-		Security:      sec,
-		TLSForensics:  tlsForensics,
-		BodyTruncated: res.BodyTruncated,
-		Error:         errStr,
+		Target:          res.Target,
+		Status:          res.Status,
+		Redirects:       redirects,
+		SchemeDowngrade: res.SchemeDowngrade,
+		TimingsMS:       res.TimingsMS,
+		Bottleneck:      bottleneck,
+		BottleneckPct:   res.BottleneckPct,
+		ALPNProtocol:    res.ALPNProtocol,
+		Security:        sec,
+		TLSForensics:    tlsForensics,
+		HTTP3:           res.HTTP3,
+		BodyTruncated:   res.BodyTruncated,
+		Error:           errStr,
 	}
 }
 

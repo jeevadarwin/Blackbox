@@ -164,24 +164,38 @@ type SecurityReport struct {
 	Findings          []SecurityFinding `json:"findings"`
 }
 
+// HTTP3Result holds HTTP/3 Alt-Svc advertisement and UDP QUIC capability probe details.
+type HTTP3Result struct {
+	AltSvcHeader string `json:"alt_svc_header,omitempty"`
+	H3Supported  bool   `json:"h3_supported"`
+	QUICReachable bool  `json:"quic_reachable"`
+	UDPAddr      string `json:"udp_addr,omitempty"`
+	UDPDialMS    int64  `json:"udp_dial_ms"`
+	ProbeMS      int64  `json:"probe_ms"`
+	ProbeError   string `json:"probe_error,omitempty"`
+	Err          error  `json:"-"`
+}
+
 // InspectResult represents the full inspection result for a target URL.
 type InspectResult struct {
-	Target         string            `json:"target"`
-	Status         int               `json:"status"`
-	Redirects      []RedirectHop     `json:"redirects"`
-	TimingsMS      TimingsMS         `json:"timings_ms"`
-	Bottleneck     string            `json:"bottleneck"`
-	BottleneckPct  int               `json:"bottleneck_pct"`
-	ALPNProtocol   string            `json:"alpn_protocol"`
-	Security       SecurityReport    `json:"security"`
-	BodyTruncated  bool              `json:"body_truncated"`
-	BodyBytes      int64             `json:"-"`
-	DNS            *DNSResult        `json:"-"`
-	TCP            *TCPResult        `json:"-"`
-	TLS            *TLSResult        `json:"-"`
-	HTTP           *HTTPResult       `json:"-"`
-	RawTimings     Timing            `json:"-"`
-	Findings       []SecurityFinding `json:"-"`
-	Err            error             `json:"error"`
-	ExitCode       int               `json:"-"`
+	Target          string            `json:"target"`
+	Status          int               `json:"status"`
+	Redirects       []RedirectHop     `json:"redirects"`
+	SchemeDowngrade bool              `json:"scheme_downgrade,omitempty"`
+	TimingsMS       TimingsMS         `json:"timings_ms"`
+	Bottleneck      string            `json:"bottleneck"`
+	BottleneckPct   int               `json:"bottleneck_pct"`
+	ALPNProtocol    string            `json:"alpn_protocol"`
+	Security        SecurityReport    `json:"security"`
+	HTTP3           *HTTP3Result      `json:"http3,omitempty"`
+	BodyTruncated   bool              `json:"body_truncated"`
+	BodyBytes       int64             `json:"-"`
+	DNS             *DNSResult        `json:"-"`
+	TCP             *TCPResult        `json:"-"`
+	TLS             *TLSResult        `json:"-"`
+	HTTP            *HTTPResult       `json:"-"`
+	RawTimings      Timing            `json:"-"`
+	Findings        []SecurityFinding `json:"-"`
+	Err             error             `json:"error"`
+	ExitCode        int               `json:"-"`
 }

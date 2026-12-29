@@ -60,12 +60,45 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 		return res
 	}
 
+	if protoChoice == "h3" {
+		res = InspectTargetWithProto(ctx, rawURL, caCertPEM, "auto")
+		h3Res := &model.HTTP3Result{
+			UDPAddr: net.JoinHostPort(parsedTarget.Host, parsedTarget.Port),
+		}
+		if res.HTTP != nil {
+			h3Res.H3Supported, h3Res.AltSvcHeader = http.CheckAltSvc(res.HTTP.Headers)
+		}
+		udpDialMS, probeMS, probeErr := http.ProbeQUIC(ctx, parsedTarget.Host, parsedTarget.Port)
+		h3Res.UDPDialMS = udpDialMS
+		h3Res.ProbeMS = probeMS
+		if probeErr != nil {
+			h3Res.QUICReachable = false
+			h3Res.ProbeError = probeErr.Error()
+			h3Res.Err = probeErr
+		} else {
+			h3Res.QUICReachable = true
+		}
+		res.HTTP3 = h3Res
+		return res
+	}
+
 	if (protoChoice == "h2" || protoChoice == "auto") && parsedTarget.IsTLS {
-		httpRes, tlsRes, peerCerts, timing, err := http.ExecuteHTTP2(ctx, rawURL, caCertPEM)
-		if err == nil && httpRes != nil && (tlsRes.NegotiatedProtocol == "h2" || protoChoice == "h2") {
+		httpRes, tlsRes, peerCerts, timing, redirects, finalURL, schemeDowngrade, err := http.ExecuteHTTP2(ctx, rawURL, caCertPEM, MaxRedirectHops)
+		if err != nil && protoChoice == "h2" {
+			res.Err = err
+			res.ExitCode = 1
+			res.Redirects = redirects
+			res.SchemeDowngrade = schemeDowngrade
+			return res
+		}
+		if err == nil && httpRes != nil && ((tlsRes != nil && tlsRes.NegotiatedProtocol == "h2") || protoChoice == "h2") {
 			res.Status = httpRes.StatusCode
-			res.ALPNProtocol = tlsRes.NegotiatedProtocol
-			if res.ALPNProtocol == "" {
+			res.Redirects = redirects
+			res.SchemeDowngrade = schemeDowngrade
+			if tlsRes != nil {
+				res.ALPNProtocol = tlsRes.NegotiatedProtocol
+			}
+			if res.ALPNProtocol == "" && (tlsRes != nil || parsedTarget.IsTLS) && !schemeDowngrade {
 				res.ALPNProtocol = "h2"
 			}
 			res.BodyBytes = httpRes.BodyBytes
@@ -74,20 +107,27 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 			res.TLS = tlsRes
 
 			res.TimingsMS = model.TimingsMS{
-				DNS:      analyzer.DurationToMS(timing.DNS()),
-				TCP:      analyzer.DurationToMS(timing.TCP()),
-				TLS:      analyzer.DurationToMS(timing.TLS()),
-				TTFB:     analyzer.DurationToMS(timing.TTFB()),
-				Download: analyzer.DurationToMS(timing.Download()),
-				Total:    analyzer.DurationToMS(timing.Total()),
+				DNS:      analyzer.DurationToMS(timing.DNS),
+				TCP:      analyzer.DurationToMS(timing.TCP),
+				TLS:      analyzer.DurationToMS(timing.TLS),
+				TTFB:     analyzer.DurationToMS(timing.TTFB),
+				Download: analyzer.DurationToMS(timing.Download),
+				Total:    analyzer.DurationToMS(timing.Total),
 			}
 
-			diag := analyzer.DiagnoseBottleneckDurations(timing.DNS(), timing.TCP(), timing.TLS())
+			diag := analyzer.DiagnoseBottleneckDurations(timing.DNS, timing.TCP, timing.TLS)
 			res.Bottleneck = diag.Name
 			res.BottleneckPct = diag.Percent
 
-			if parsedTarget != nil && parsedTarget.IsTLS && tlsRes != nil {
-				trusted, expired, hostMatch, expires, trustSource := tlsPkg.VerifyCertificateChain(peerCerts, parsedTarget.Host, caCertPEM)
+			finalTarget := parsedTarget
+			if finalURL != "" {
+				if ft, ftErr := target.Parse(finalURL); ftErr == nil {
+					finalTarget = ft
+				}
+			}
+
+			if finalTarget != nil && finalTarget.IsTLS && tlsRes != nil {
+				trusted, expired, hostMatch, expires, trustSource := tlsPkg.VerifyCertificateChain(peerCerts, finalTarget.Host, caCertPEM)
 				res.TLS.CertChainTrusted = trusted
 				res.TLS.CertExpired = expired
 				res.TLS.CertHostnameMatch = hostMatch
@@ -95,7 +135,7 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 				res.TLS.TrustSource = trustSource
 			}
 
-			secReport, findings := analyzer.AnalyzeSecurity(parsedTarget, httpRes, res.TLS)
+			secReport, findings := analyzer.AnalyzeSecurityWithDowngrade(finalTarget, httpRes, res.TLS, res.SchemeDowngrade)
 			res.Security = secReport
 			res.Findings = findings
 
@@ -175,17 +215,28 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 
 			dnsDur := t1.Sub(t0)
 			cumulativeDNS += dnsDur
-			resolvedIP := dnsRes.ResolvedIPs[0]
 
-			// 2. TCP Dial to resolved IP only
+			// 2. TCP Dial across resolved IPs (fallback if first IP is unreachable)
 			t2 := time.Now()
-			rawConn, tcpRes, err := transport.Dial(ctx, resolvedIP, currentTarget.Port)
+			var rawConn net.Conn
+			var tcpRes *model.TCPResult
+			var dialErr error
+			for _, ip := range dnsRes.ResolvedIPs {
+				if ctx.Err() != nil {
+					dialErr = ctx.Err()
+					break
+				}
+				rawConn, tcpRes, dialErr = transport.Dial(ctx, ip, currentTarget.Port)
+				if dialErr == nil {
+					break
+				}
+			}
 			t3 := time.Now()
 			if hop == 0 {
 				res.TCP = tcpRes
 			}
-			if err != nil {
-				res.Err = err
+			if dialErr != nil {
+				res.Err = dialErr
 				res.ExitCode = 1
 				return res
 			}
@@ -251,10 +302,6 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 		downloadDur := t8.Sub(t7)
 		hopTotalDur := t8.Sub(hopStartT0)
 
-		cumulativeTTFB += ttfbDur
-		cumulativeDownload += downloadDur
-		cumulativeTotal += hopTotalDur
-
 		if err != nil {
 			if canReuseConn {
 				_ = activeConn.Close()
@@ -268,14 +315,15 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 			return res
 		}
 
+		cumulativeTTFB += ttfbDur
+		cumulativeDownload += downloadDur
+		cumulativeTotal += hopTotalDur
+
 		// Check for redirect status
 		isRedirect := (httpRes.StatusCode == 301 || httpRes.StatusCode == 302 ||
 			httpRes.StatusCode == 303 || httpRes.StatusCode == 307 || httpRes.StatusCode == 308)
 
-		locationHeaders := httpRes.Headers["Location"]
-		if len(locationHeaders) == 0 {
-			locationHeaders = httpRes.Headers["location"]
-		}
+		locationHeaders := http.GetHeaderCaseInsensitive(httpRes.Headers, "Location")
 
 		if isRedirect && len(locationHeaders) > 0 {
 			loc := strings.TrimSpace(locationHeaders[0])
@@ -297,10 +345,11 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 				return res
 			}
 
-			connHeaders := httpRes.Headers["Connection"]
-			if len(connHeaders) == 0 {
-				connHeaders = httpRes.Headers["connection"]
+			if currentTarget.IsTLS && !nextTarget.IsTLS {
+				res.SchemeDowngrade = true
 			}
+
+			connHeaders := http.GetHeaderCaseInsensitive(httpRes.Headers, "Connection")
 			serverRequestsClose := false
 			for _, ch := range connHeaders {
 				if strings.EqualFold(strings.TrimSpace(ch), "close") {
@@ -352,7 +401,11 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 	res.HTTP = finalHTTPRes
 	res.BodyTruncated = finalHTTPRes.BodyTruncated
 	res.BodyBytes = finalHTTPRes.BodyBytes
-	res.TLS = finalTLSRes
+	if finalTarget.IsTLS {
+		res.TLS = finalTLSRes
+	} else {
+		res.TLS = nil
+	}
 
 	// Certificate Analysis
 	if finalTarget.IsTLS && res.TLS != nil {
@@ -365,7 +418,7 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 	}
 
 	// Security Posture Analysis
-	secReport, findings := analyzer.AnalyzeSecurity(finalTarget, finalHTTPRes, res.TLS)
+	secReport, findings := analyzer.AnalyzeSecurityWithDowngrade(finalTarget, finalHTTPRes, res.TLS, res.SchemeDowngrade)
 	res.Security = secReport
 	res.Findings = findings
 
@@ -388,16 +441,14 @@ func InspectTargetWithProto(ctx context.Context, rawURL string, caCertPEM []byte
 }
 
 // Run is the main entry point.
-// Direct command line execution with arguments (e.g. ./blackbox inspect ...) is disabled.
-// Launching ./blackbox without arguments clears the screen and enters the interactive REPL shell environment.
+// Launching ./blackbox without arguments enters the interactive REPL shell environment.
+// Passing subcommands (e.g. ./blackbox inspect ...) executes the subcommand directly.
 func Run(args []string) int {
-	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, "Direct command-line execution is disabled.")
-		fmt.Fprintln(os.Stderr, "Please run 'blackbox' (with no arguments) to enter the interactive shell environment.")
-		return 2
+	if len(args) <= 1 {
+		return StartInteractiveShell(os.Stdin, os.Stdout)
 	}
 
-	return StartInteractiveShell(os.Stdin, os.Stdout)
+	return executeSubcommand(os.Stdout, args)
 }
 
 // StartInteractiveShell clears the terminal, displays the ASCII art header, and enters the prompt loop.
@@ -447,7 +498,10 @@ func StartInteractiveShell(r io.Reader, w io.Writer) int {
 }
 
 func executeSubcommand(w io.Writer, args []string) int {
-	switch args[1] {
+	switch strings.ToLower(args[1]) {
+	case "help", "-h", "--help":
+		printInteractiveHelp(w)
+		return 0
 	case "inspect":
 		inspectCmd := flag.NewFlagSet("inspect", flag.ContinueOnError)
 		timeout := inspectCmd.Duration("timeout", 5*time.Second, "per-target timeout duration (e.g. 5s, 10s)")
@@ -455,6 +509,9 @@ func executeSubcommand(w io.Writer, args []string) int {
 		savePath := inspectCmd.String("save", "", "file path to save JSON report")
 		caCertPath := inspectCmd.String("ca-cert", "", "path to custom CA certificate PEM file")
 		protoFlag := inspectCmd.String("proto", "auto", "protocol mode: auto, h2, http1.1, h3")
+		failOnInsecure := inspectCmd.Bool("fail-on-insecure", false, "exit 4 if any HIGH severity security finding fails")
+		minCertDays := inspectCmd.Int("min-cert-days", 0, "exit 4 if TLS certificate expires in fewer than N days")
+		maxTTFB := inspectCmd.Duration("max-ttfb", 0, "exit 4 if TTFB exceeds this duration (e.g. 500ms)")
 
 		// Rearrange args so flags precede positional arguments
 		rawArgs := args[2:]
@@ -466,7 +523,9 @@ func executeSubcommand(w io.Writer, args []string) int {
 				if !strings.Contains(rawArgs[i], "=") && (rawArgs[i] == "--timeout" || rawArgs[i] == "-timeout" ||
 					rawArgs[i] == "--save" || rawArgs[i] == "-save" ||
 					rawArgs[i] == "--ca-cert" || rawArgs[i] == "-ca-cert" ||
-					rawArgs[i] == "--proto" || rawArgs[i] == "-proto") {
+					rawArgs[i] == "--proto" || rawArgs[i] == "-proto" ||
+					rawArgs[i] == "--min-cert-days" || rawArgs[i] == "-min-cert-days" ||
+					rawArgs[i] == "--max-ttfb" || rawArgs[i] == "-max-ttfb") {
 					if i+1 < len(rawArgs) && !strings.HasPrefix(rawArgs[i+1], "-") {
 						i++
 						flagArgs = append(flagArgs, rawArgs[i])
@@ -497,7 +556,9 @@ func executeSubcommand(w io.Writer, args []string) int {
 			caCertPEM = pemBytes
 		}
 
-		// Concurrent fan-out with deterministic input-order result storage
+		// Bounded concurrent fan-out (max 8 workers) with deterministic input-order result storage
+		const maxConcurrentTargets = 8
+		sem := make(chan struct{}, maxConcurrentTargets)
 		results := make([]*model.InspectResult, len(targets))
 		var wg sync.WaitGroup
 
@@ -505,6 +566,9 @@ func executeSubcommand(w io.Writer, args []string) int {
 			wg.Add(1)
 			go func(idx int, targetURL string) {
 				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+
 				targetCtx, cancel := context.WithTimeout(context.Background(), *timeout)
 				defer cancel()
 
@@ -535,9 +599,27 @@ func executeSubcommand(w io.Writer, args []string) int {
 		}
 
 		overallExit := 0
+		policyFailed := false
 		for _, res := range results {
 			if res.ExitCode == 1 {
 				return 1
+			}
+			if *failOnInsecure {
+				for _, f := range res.Findings {
+					if f.Severity == model.SeverityHigh && !f.Pass {
+						policyFailed = true
+						break
+					}
+				}
+			}
+			if *minCertDays > 0 && res.TLS != nil {
+				minDur := time.Duration(*minCertDays) * 24 * time.Hour
+				if res.TLS.CertExpired || res.TLS.CertExpires.IsZero() || time.Until(res.TLS.CertExpires) < minDur {
+					policyFailed = true
+				}
+			}
+			if *maxTTFB > 0 && res.Err == nil && res.TimingsMS.TTFB > (*maxTTFB).Milliseconds() {
+				policyFailed = true
 			}
 			if res.ExitCode == 3 && overallExit == 0 {
 				overallExit = 3
@@ -545,6 +627,9 @@ func executeSubcommand(w io.Writer, args []string) int {
 			if res.ExitCode == 2 && overallExit == 0 {
 				overallExit = 2
 			}
+		}
+		if policyFailed {
+			return 4
 		}
 		return overallExit
 
@@ -581,10 +666,20 @@ func printInteractiveHelp(w io.Writer) {
 
 Flags for inspect:
   --timeout <duration>   Per-target timeout budget (default 5s)
-  --proto <mode>         Protocol mode: auto, h2, http1.1, h3 (default auto)
+  --proto <mode>         Protocol mode: auto, h2, http1.1, h3 (H3/QUIC capability probe) (default auto)
   --json                 Output machine-readable JSON format
   --save <path>          Save JSON report to file
   --ca-cert <path>       Custom CA certificate PEM path
+  --fail-on-insecure     Exit 4 if any HIGH severity security finding fails
+  --min-cert-days <N>    Exit 4 if certificate expires in fewer than N days
+  --max-ttfb <duration>  Exit 4 if TTFB exceeds this duration
+
+Exit Codes:
+  0  Clean success
+  1  Connection or protocol failure
+  2  Malformed input or invalid usage
+  3  Completed with HIGH security finding
+  4  CI/CD policy assertion failed
 `)
 }
 

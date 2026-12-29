@@ -12,6 +12,11 @@ import (
 
 // AnalyzeSecurity evaluates security headers, cookie flags, and TLS certificate posture.
 func AnalyzeSecurity(tgt *target.Target, httpRes *model.HTTPResult, tlsRes *model.TLSResult) (model.SecurityReport, []model.SecurityFinding) {
+	return AnalyzeSecurityWithDowngrade(tgt, httpRes, tlsRes, false)
+}
+
+// AnalyzeSecurityWithDowngrade evaluates security headers, cookie flags, TLS posture, and scheme downgrades.
+func AnalyzeSecurityWithDowngrade(tgt *target.Target, httpRes *model.HTTPResult, tlsRes *model.TLSResult, schemeDowngrade bool) (model.SecurityReport, []model.SecurityFinding) {
 	var findings []model.SecurityFinding
 	headers := make(map[string][]string)
 	if httpRes != nil && httpRes.Headers != nil {
@@ -213,21 +218,86 @@ func AnalyzeSecurity(tgt *target.Target, httpRes *model.HTTPResult, tlsRes *mode
 			})
 		}
 
-		// Expiry finding
-		if !certExpired {
-			findings = append(findings, model.SecurityFinding{
-				Name:     "Cert Expiry",
-				Severity: model.SeverityHigh,
-				Detail:   fmt.Sprintf("Certificate is currently valid (expires %s)", certExpires.Format(time.RFC3339)),
-				Pass:     true,
-			})
-		} else {
+		// Expiry finding (expired, <7d HIGH, <30d MED)
+		if certExpired {
 			findings = append(findings, model.SecurityFinding{
 				Name:     "Cert Expiry",
 				Severity: model.SeverityHigh,
 				Detail:   fmt.Sprintf("Certificate is expired or not yet valid (expired %s)", certExpires.Format(time.RFC3339)),
 				Pass:     false,
 			})
+		} else {
+			remaining := time.Until(certExpires)
+			switch {
+			case remaining < 7*24*time.Hour:
+				findings = append(findings, model.SecurityFinding{
+					Name:     "Cert Expiry",
+					Severity: model.SeverityHigh,
+					Detail:   fmt.Sprintf("Certificate expires in less than 7 days (%s)", certExpires.Format(time.RFC3339)),
+					Pass:     false,
+				})
+			case remaining < 30*24*time.Hour:
+				findings = append(findings, model.SecurityFinding{
+					Name:     "Cert Expiry",
+					Severity: model.SeverityMed,
+					Detail:   fmt.Sprintf("Certificate expires in less than 30 days (%s)", certExpires.Format(time.RFC3339)),
+					Pass:     false,
+				})
+			default:
+				findings = append(findings, model.SecurityFinding{
+					Name:     "Cert Expiry",
+					Severity: model.SeverityHigh,
+					Detail:   fmt.Sprintf("Certificate is currently valid (expires %s)", certExpires.Format(time.RFC3339)),
+					Pass:     true,
+				})
+			}
+		}
+
+		// TLS Version finding
+		if tlsRes.TLSVersion != "" {
+			if tlsRes.TLSVersion == "TLS 1.0" || tlsRes.TLSVersion == "TLS 1.1" {
+				findings = append(findings, model.SecurityFinding{
+					Name:     "TLS Version",
+					Severity: model.SeverityHigh,
+					Detail:   fmt.Sprintf("Deprecated TLS version negotiated (%s); TLS 1.2+ required", tlsRes.TLSVersion),
+					Pass:     false,
+				})
+			} else {
+				findings = append(findings, model.SecurityFinding{
+					Name:     "TLS Version",
+					Severity: model.SeverityHigh,
+					Detail:   fmt.Sprintf("Modern TLS version negotiated (%s)", tlsRes.TLSVersion),
+					Pass:     true,
+				})
+			}
+		}
+
+		// Cipher Suite finding
+		if tlsRes.CipherSuite != "" {
+			csUpper := strings.ToUpper(tlsRes.CipherSuite)
+			switch {
+			case strings.Contains(csUpper, "RC4") || strings.Contains(csUpper, "3DES") || strings.Contains(csUpper, "NULL") || strings.Contains(csUpper, "EXPORT"):
+				findings = append(findings, model.SecurityFinding{
+					Name:     "Cipher Suite",
+					Severity: model.SeverityHigh,
+					Detail:   fmt.Sprintf("Weak legacy cipher suite negotiated (%s)", tlsRes.CipherSuite),
+					Pass:     false,
+				})
+			case strings.Contains(csUpper, "CBC"):
+				findings = append(findings, model.SecurityFinding{
+					Name:     "Cipher Suite",
+					Severity: model.SeverityMed,
+					Detail:   fmt.Sprintf("Non-AEAD CBC cipher suite negotiated (%s)", tlsRes.CipherSuite),
+					Pass:     false,
+				})
+			default:
+				findings = append(findings, model.SecurityFinding{
+					Name:     "Cipher Suite",
+					Severity: model.SeverityMed,
+					Detail:   fmt.Sprintf("AEAD cipher suite negotiated (%s)", tlsRes.CipherSuite),
+					Pass:     true,
+				})
+			}
 		}
 
 		// Hostname match finding
@@ -246,6 +316,15 @@ func AnalyzeSecurity(tgt *target.Target, httpRes *model.HTTPResult, tlsRes *mode
 				Pass:     false,
 			})
 		}
+	}
+
+	if schemeDowngrade {
+		findings = append(findings, model.SecurityFinding{
+			Name:     "Scheme Downgrade",
+			Severity: model.SeverityHigh,
+			Detail:   "HTTPS request was downgraded to plain HTTP across redirect chain",
+			Pass:     false,
+		})
 	}
 
 	report := model.SecurityReport{

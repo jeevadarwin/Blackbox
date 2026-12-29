@@ -47,6 +47,17 @@ func Handshake(ctx context.Context, conn net.Conn, hostname string) (*tls.Conn, 
 	}
 
 	state := tlsConn.ConnectionState()
+	PopulateTLSResultFromState(result, state)
+
+	return tlsConn, result, nil
+}
+
+// PopulateTLSResultFromState populates negotiated protocol, TLS version, cipher suite,
+// and leaf certificate forensics from a tls.ConnectionState.
+func PopulateTLSResultFromState(result *model.TLSResult, state tls.ConnectionState) {
+	if result == nil {
+		return
+	}
 	result.NegotiatedProtocol = state.NegotiatedProtocol
 	result.TLSVersion = tlsVersionName(state.Version)
 	result.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
@@ -69,8 +80,6 @@ func Handshake(ctx context.Context, conn net.Conn, hostname string) (*tls.Conn, 
 		hash := sha256.Sum256(leaf.Raw)
 		result.CertFingerprintSHA256 = hex.EncodeToString(hash[:])
 	}
-
-	return tlsConn, result, nil
 }
 
 func tlsVersionName(ver uint16) string {
